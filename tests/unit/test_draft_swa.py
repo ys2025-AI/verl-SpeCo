@@ -211,10 +211,12 @@ def test_dense_mask_caps_context_to_sliding_window() -> None:
         anchor_positions, block_keep_mask, ctx_len=8, block_size=2, sliding_window=None
     )
 
-    # Block 0 anchor is 5: with window 3 only context keys 2..4 stay visible.
+    # Block 0 anchor is 5, query offset 0: with window 3 only context keys 3..4
+    # stay visible (the lower bound is query-relative).
     assert bool(full[0, 0, 0, 0]) is True
     assert bool(windowed[0, 0, 0, 0]) is False
-    assert bool(windowed[0, 0, 0, 2])
+    assert not bool(windowed[0, 0, 0, 2])
+    assert bool(windowed[0, 0, 0, 3])
     assert bool(windowed[0, 0, 0, 4])
     assert not bool(windowed[0, 0, 0, 5])
     # Draft keys stay block-local.
@@ -333,8 +335,62 @@ def test_flex_mask_mod_honors_sliding_window() -> None:
 
     assert bool(full(0, 0, 0, 0)) is True
     assert bool(windowed(0, 0, 0, 0)) is False
-    assert bool(windowed(0, 0, 0, 2)) is True
+    assert not bool(windowed(0, 0, 0, 2))
+    assert bool(windowed(0, 0, 0, 3)) is True
+    assert bool(windowed(0, 0, 0, 4)) is True
     assert bool(windowed(0, 0, 0, 8)) is True
+
+
+def test_causal_mask_blocks_future_draft_tokens() -> None:
+    anchor_positions, block_keep_mask = _mask_inputs()
+    causal = _create_dflash_dense_attention_mask(
+        anchor_positions,
+        block_keep_mask,
+        ctx_len=8,
+        block_size=2,
+        is_causal=True,
+    )
+    bidirectional = _create_dflash_dense_attention_mask(
+        anchor_positions,
+        block_keep_mask,
+        ctx_len=8,
+        block_size=2,
+        is_causal=False,
+    )
+
+    # Draft keys start at ctx_len=8. Query 0 may only see draft key 0 when causal.
+    assert bool(causal[0, 0, 0, 8]) is True
+    assert bool(causal[0, 0, 0, 9]) is False
+    assert bool(bidirectional[0, 0, 0, 9]) is True
+    # Query 1 sees both keys of its block.
+    assert bool(causal[0, 0, 1, 8]) is True
+    assert bool(causal[0, 0, 1, 9]) is True
+
+
+def test_resolve_causal_flags_follows_layer_types_and_override() -> None:
+    from verl_speco.backends.dflash_trainer_backend import (
+        _resolve_causal_flags,
+    )
+
+    mixed = SimpleNamespace(
+        num_hidden_layers=4,
+        use_sliding_window=True,
+        sliding_window=8,
+        layer_types=[
+            "full_attention",
+            "sliding_attention",
+            "full_attention",
+            "sliding_attention",
+        ],
+        is_causal=None,
+    )
+    assert _resolve_causal_flags(mixed) == [False, True, False, True]
+
+    mixed.is_causal = True
+    assert _resolve_causal_flags(mixed) == [True, True, True, True]
+
+    mixed.is_causal = False
+    assert _resolve_causal_flags(mixed) == [False, False, False, False]
 
 
 def test_resolve_sliding_windows_uses_layer_types() -> None:
@@ -400,6 +456,18 @@ def test_sliding_window_config_defaults_to_all_sliding() -> None:
 def test_dflash_config_validates_layer_types_length() -> None:
     with pytest.raises(ValueError, match="layer_types"):
         DFlashConfig(num_hidden_layers=5, layer_types=["full_attention"] * 3)
+
+
+def test_dflash_config_validates_layer_types_values_and_sliding_capability() -> None:
+    with pytest.raises(ValueError, match="Unsupported layer_types"):
+        DFlashConfig(num_hidden_layers=2, layer_types=["bogus", "full_attention"])
+    with pytest.raises(ValueError, match="sliding_window is not enabled"):
+        DFlashConfig(
+            num_hidden_layers=2,
+            layer_types=["sliding_attention", "full_attention"],
+        )
+    with pytest.raises(ValueError, match="is_causal"):
+        DFlashConfig(is_causal="yes")  # type: ignore[arg-type]
 
 
 def test_dspark_training_forward_with_mixed_sliding_layers() -> None:
