@@ -237,7 +237,11 @@ class PEagleTrainerBackend(Eagle3TrainerBackend):
             os.path.join(spec_model_path, "config.json") if spec_model_path else None
         )
         if config_path and os.path.exists(config_path):
-            return PeagleConfig.from_pretrained(spec_model_path)
+            config = PeagleConfig.from_pretrained(spec_model_path)
+            training_cfg = self._training_cfg()
+            if "peagle_norm_output" in training_cfg:
+                config.norm_output = bool(training_cfg.get("peagle_norm_output"))
+            return config
 
         training_cfg = self._training_cfg()
         cfg_dict = target_hf_config.to_dict()
@@ -260,6 +264,7 @@ class PEagleTrainerBackend(Eagle3TrainerBackend):
             ),
             mask_token_id=training_cfg.get("peagle_mask_token_id", None),
             fc_norm=bool(training_cfg.get("peagle_fc_norm", False)),
+            norm_output=bool(training_cfg.get("peagle_norm_output", False)),
             parallel_drafting=True,
             **cfg_dict,
         )

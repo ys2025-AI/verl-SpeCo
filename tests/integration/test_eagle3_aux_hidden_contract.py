@@ -200,3 +200,72 @@ def test_eagle3_empty_supervision_rank_matches_reference(strategy, ttt_length):
                 process.terminate()
             process.join(timeout=5)
         results.close()
+
+
+def test_eagle3_norm_before_fc_adds_input_norm() -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    from verl_speco.models.auto import AutoDraftModelConfig
+    from verl_speco.models.eagle.llama_eagle import LlamaForCausalLMEagle3
+
+    config = AutoDraftModelConfig._config_mapping["LlamaForCausalLMEagle3"].from_dict(
+        _minimal_eagle3_config(norm_before_fc=True)
+    )
+    model = LlamaForCausalLMEagle3(config)
+
+    assert model.norm_before_fc is True
+    assert model.input_norm is not None
+    projected = model.project_hidden_states(torch.randn(2, 3, model.fc.in_features))
+    assert projected.shape == (2, 3, config.hidden_size)
+    assert torch.isfinite(projected).all()
+
+
+def test_eagle3_norm_output_normalizes_each_ttt_step_once(monkeypatch) -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    from verl_speco.models.auto import AutoDraftModelConfig
+    from verl_speco.models.eagle.llama_eagle import LlamaForCausalLMEagle3
+
+    config = AutoDraftModelConfig._config_mapping["LlamaForCausalLMEagle3"].from_dict(
+        _minimal_eagle3_config(norm_output=True)
+    )
+    model = LlamaForCausalLMEagle3(config)
+
+    captured: list[torch.Tensor] = []
+
+    def fake_backbone(**kwargs):
+        hidden = kwargs["hidden_states"]
+        captured.append(hidden.detach().clone())
+        return hidden + 1.0
+
+    monkeypatch.setattr(model, "backbone", fake_backbone)
+    seq_len = 4
+    out = model(
+        input_ids=torch.randint(0, config.vocab_size, (1, seq_len)),
+        hidden_states=torch.randn(1, seq_len, model.fc.in_features),
+        loss_mask=torch.ones(1, seq_len),
+        attention_mask=torch.ones(1, seq_len, dtype=torch.long),
+        position_ids=torch.arange(seq_len).unsqueeze(0),
+        ttt_length=2,
+    )
+
+    assert len(captured) == 2
+    torch.testing.assert_close(captured[1], model.norm(captured[0] + 1.0))
+    assert all(torch.isfinite(logits).all() for logits in out["logits"])
+    raw = torch.randn(1, 2, config.hidden_size)
+    torch.testing.assert_close(model.compute_logits(raw), model.lm_head(raw))
+
+
+def test_eagle3_norm_output_false_uses_raw_ttt_hidden() -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    from verl_speco.models.auto import AutoDraftModelConfig
+    from verl_speco.models.eagle.llama_eagle import LlamaForCausalLMEagle3
+
+    config = AutoDraftModelConfig._config_mapping["LlamaForCausalLMEagle3"].from_dict(
+        _minimal_eagle3_config(norm_output=False)
+    )
+    model = LlamaForCausalLMEagle3(config)
+    raw = torch.randn(1, 2, config.hidden_size)
+
+    torch.testing.assert_close(model.compute_logits(raw), model.lm_head(model.norm(raw)))

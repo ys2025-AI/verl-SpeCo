@@ -112,6 +112,20 @@ def test_peagle_mask_isolates_documents() -> None:
     assert bool(merged(z, z, torch.tensor(2), torch.tensor(1)))
 
 
+def test_peagle_norm_output_skips_double_normalization() -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    from verl_speco.models.peagle import LlamaForCausalLMPeagle
+
+    config = _tiny_peagle_config()
+    config.norm_output = True
+    model = LlamaForCausalLMPeagle(config)
+    raw = torch.randn(1, 2, config.hidden_size)
+
+    assert model.norm_output is True
+    torch.testing.assert_close(model.compute_logits(raw), model.lm_head(raw))
+
+
 def test_peagle_model_modules() -> None:
     pytest.importorskip("torch")
     pytest.importorskip("transformers")

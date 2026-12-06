@@ -739,6 +739,12 @@ class Eagle3TrainerBackend:
             drafter_config.draft_vocab_size = drafter_config.vocab_size
         if not hasattr(drafter_config, "target_hidden_size"):
             drafter_config.target_hidden_size = target_hf_config.hidden_size
+        for cfg_key, attr_name in (
+            ("eagle3_norm_before_fc", "norm_before_fc"),
+            ("eagle3_norm_output", "norm_output"),
+        ):
+            if cfg_key in training_cfg:
+                setattr(drafter_config, attr_name, bool(training_cfg.get(cfg_key)))
 
         self.vocab_size = drafter_config.vocab_size
 

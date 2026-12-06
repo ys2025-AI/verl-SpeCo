@@ -235,6 +235,7 @@ class LlamaForCausalLMPeagle(DraftModel):
         self.draft_vocab_size = int(
             getattr(config, "draft_vocab_size", self.vocab_size)
         )
+        self.norm_output = bool(getattr(config, "norm_output", False))
 
         self.embed_tokens = nn.Embedding(
             config.vocab_size, config.hidden_size, config.pad_token_id
@@ -293,7 +294,9 @@ class LlamaForCausalLMPeagle(DraftModel):
         return self.project_hidden_states(self.mask_hidden.view(1, -1))
 
     def compute_logits(self, hidden_states: torch.Tensor) -> torch.Tensor:
-        return self.lm_head(self.norm(hidden_states))
+        if not self.norm_output:
+            hidden_states = self.norm(hidden_states)
+        return self.lm_head(hidden_states)
 
     def selected_token_ids(self) -> torch.Tensor:
         return torch.nonzero(self.t2d, as_tuple=False).flatten()
@@ -330,8 +333,10 @@ class LlamaForCausalLMPeagle(DraftModel):
         )
         for layer in self.layers[1:]:
             hidden_states = layer(hidden_states, position_ids, block_mask)
-        # The final norm is applied in compute_logits (lm_head(norm(h))), matching
-        # the EAGLE-3 draft; forward_peagle returns the pre-norm hidden states.
+        if self.norm_output:
+            hidden_states = self.norm(hidden_states)
+        # norm_output=True returns the post-norm state and compute_logits skips
+        # its own norm; False keeps the legacy pre-norm return.
         return hidden_states
 
 

@@ -1490,6 +1490,15 @@ class LlamaForCausalLMEagle3(Eagle3DraftModel):
             )
         else:
             self.fc_norm = None
+        self.norm_before_fc = bool(getattr(config, "norm_before_fc", False))
+        if self.norm_before_fc:
+            self.input_norm = LlamaRMSNorm(
+                self.target_hidden_size * self.num_aux_hidden_states,
+                eps=config.rms_norm_eps,
+            )
+        else:
+            self.input_norm = None
+        self.norm_output = bool(getattr(config, "norm_output", False))
 
         self.norm = LlamaRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.lm_head = nn.Linear(config.hidden_size, self.draft_vocab_size, bias=False)
@@ -1599,7 +1608,13 @@ class LlamaForCausalLMEagle3(Eagle3DraftModel):
                 use_cache=False,
             )
 
-            # 璁＄畻logits
+            # EAGLE3.1 norm_output: normalize before the logits head so the next
+            # TTT step receives the post-norm hidden state. compute_logits then
+            # skips its own norm, keeping exactly one normalization.
+            if self.norm_output:
+                current_hidden_states = self.norm(current_hidden_states)
+
+            # compute logits
             logits = self.compute_logits(current_hidden_states)
 
             # 淇濆瓨褰撳墠鐘舵€佷緵澶栧眰Loss浣跨敤
@@ -1639,11 +1654,14 @@ class LlamaForCausalLMEagle3(Eagle3DraftModel):
             hidden_states = torch.cat(
                 [norm(chunk) for norm, chunk in zip(self.fc_norm, chunks)], dim=-1
             )
+        if self.input_norm is not None:
+            hidden_states = self.input_norm(hidden_states)
         return self.fc(hidden_states)
 
     def compute_logits(self, hidden_states: torch.Tensor) -> torch.Tensor:
-        norm_hidden_states = self.norm(hidden_states)
-        return self.lm_head(norm_hidden_states)
+        if not self.norm_output:
+            hidden_states = self.norm(hidden_states)
+        return self.lm_head(hidden_states)
 
     def backbone(
         self,
