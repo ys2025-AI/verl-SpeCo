@@ -40,6 +40,7 @@ import torch.nn as nn
 from verl_speco.backends.eagle3_trainer_backend import Eagle3TrainerBackend
 from verl_speco.models.peagle import LlamaForCausalLMPeagle, PeagleConfig
 from verl_speco.models.peagle.cod_sampling import generate_cod_sample_indices
+from verl_speco.models.rope_config import strip_mrope_config
 from verl_speco.trainer.checkpoint import log_drafter_checkpoint_step
 from verl.utils.device import get_device_name
 from verl.utils.fsdp_utils import get_device_id
@@ -241,6 +242,7 @@ class PEagleTrainerBackend(Eagle3TrainerBackend):
 
         training_cfg = self._training_cfg()
         cfg_dict = target_hf_config.to_dict()
+        strip_mrope_config(cfg_dict)
         for key in _TARGET_CONFIG_DROP_KEYS:
             cfg_dict.pop(key, None)
         draft_vocab_size = training_cfg.get("peagle_draft_vocab_size", None)
