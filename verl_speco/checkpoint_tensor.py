@@ -32,6 +32,31 @@ def resolve_checkpoint_path(model_path: str) -> Path:
     return path if path.is_dir() else Path(snapshot_download(repo_id=model_path))
 
 
+def resolve_checkpoint_shard_path(model_path: str, shard_name: str) -> str:
+    """Return a validated shard path inside ``model_path``.
+
+    Reject absolute paths, parent traversal, and symlinks that escape the
+    checkpoint directory. HuggingFace cache snapshots legitimately symlink to
+    the sibling ``blobs`` directory, so that single cache layout is allowed.
+    """
+
+    relative = Path(shard_name)
+    if relative.is_absolute() or relative.drive or ".." in relative.parts:
+        raise ValueError(f"Invalid checkpoint shard path: {shard_name!r}")
+    root = Path(model_path).resolve()
+    raw_path = Path(model_path) / relative
+    resolved = raw_path.resolve()
+    if resolved.is_relative_to(root):
+        return os.fspath(raw_path)
+    hf_blobs = (root.parent.parent / "blobs").resolve()
+    if raw_path.is_symlink() and resolved.is_relative_to(hf_blobs):
+        return os.fspath(raw_path)
+    raise ValueError(
+        f"Checkpoint shard {shard_name!r} escapes the checkpoint directory "
+        f"{model_path!r}"
+    )
+
+
 def checkpoint_fingerprint(path: Path) -> str:
     """Hash the config and all checkpoint weight files without loading tensors."""
     files = {"config.json"}
@@ -43,13 +68,7 @@ def checkpoint_fingerprint(path: Path) -> str:
             if weight_map:
                 files.add(index.name)
                 for name in set(weight_map.values()):
-                    relative = Path(name)
-                    if (
-                        relative.is_absolute()
-                        or relative.drive
-                        or ".." in relative.parts
-                    ):
-                        raise ValueError(f"Invalid checkpoint shard path: {name!r}")
+                    resolve_checkpoint_shard_path(str(path), name)
                     files.add(name)
     else:
         for name in ("model.safetensors", "pytorch_model.bin"):
@@ -107,7 +126,9 @@ def _load_checkpoint_tensor(model_path: str, key: str) -> torch.Tensor:
                     break
             else:
                 continue
-            ckpt_file = os.path.join(model_path, weight_map[resolved_key])
+            ckpt_file = resolve_checkpoint_shard_path(
+                model_path, weight_map[resolved_key]
+            )
             if ckpt_file.endswith(".safetensors"):
                 with safe_open(ckpt_file, framework="pt", device="cpu") as f:
                     return f.get_tensor(resolved_key)

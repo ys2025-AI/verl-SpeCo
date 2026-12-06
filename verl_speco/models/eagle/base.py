@@ -22,6 +22,8 @@ from safetensors import safe_open
 from transformers.cache_utils import Cache
 from transformers.modeling_utils import PreTrainedModel
 
+from verl_speco.checkpoint_tensor import resolve_checkpoint_shard_path
+
 
 def load_checkpoint(model_path: str, key: str) -> torch.Tensor:
     if not os.path.exists(model_path):
@@ -54,13 +56,13 @@ def load_checkpoint(model_path: str, key: str) -> torch.Tensor:
 
     with open(resolved_index_json_path, "r") as f:
         index_json = json.load(f)
-    ckpt_file = index_json["weight_map"][key]
+    ckpt_file = resolve_checkpoint_shard_path(model_path, index_json["weight_map"][key])
 
     if ckpt_file.endswith(".safetensors"):
-        with safe_open(os.path.join(model_path, ckpt_file), framework="pt") as f:
+        with safe_open(ckpt_file, framework="pt") as f:
             return f.get_tensor(key)
     else:
-        state_dict = torch.load(os.path.join(model_path, ckpt_file))
+        state_dict = torch.load(ckpt_file)
         return state_dict[key]
 
 

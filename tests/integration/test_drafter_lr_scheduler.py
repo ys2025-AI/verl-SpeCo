@@ -102,10 +102,10 @@ def test_linear_warmup_decay_reaches_zero_after_decay_steps() -> None:
         warmup_steps=10,
     )
 
-    assert optimizer.param_groups[0]["lr"] == pytest.approx(0.0)
+    assert optimizer.param_groups[0]["lr"] == pytest.approx(1e-6)
 
     _step(optimizer, scheduler, 5)
-    assert optimizer.param_groups[0]["lr"] == pytest.approx(5e-6)
+    assert optimizer.param_groups[0]["lr"] == pytest.approx(6e-6)
 
     _step(optimizer, scheduler, 5)
     assert optimizer.param_groups[0]["lr"] == pytest.approx(1e-5)
@@ -220,3 +220,65 @@ def test_clamped_global_cosine_rejects_invalid_config(kwargs, message) -> None:
 def test_linear_warmup_decay_rejects_invalid_config(kwargs, message) -> None:
     with pytest.raises(ValueError, match=message):
         LinearWarmupDecayLR(_optimizer(), **kwargs)
+
+
+def test_cosine_uses_max_steps_not_step_batch_count() -> None:
+    optimizer = _optimizer()
+    scheduler = build_drafter_lr_scheduler(
+        optimizer,
+        {
+            "lr_scheduler_type": "cosine",
+            "max_steps": 10,
+            "step": 2,
+            "lr_warmup_steps": 0,
+            "min_lr_ratio": 0.0,
+        },
+    )
+
+    _step(optimizer, scheduler, 10)
+    assert optimizer.param_groups[0]["lr"] == pytest.approx(0.0)
+
+
+def test_warmup_ratio_uses_resolved_training_horizon() -> None:
+    optimizer = _optimizer()
+    scheduler = build_drafter_lr_scheduler(
+        optimizer,
+        {
+            "lr_scheduler_type": "linear",
+            "max_steps": 100,
+            "lr_warmup_ratio": 0.1,
+            "min_lr_ratio": 0.0,
+        },
+    )
+
+    assert optimizer.param_groups[0]["lr"] == pytest.approx(1e-6)
+    _step(optimizer, scheduler, 10)
+    assert optimizer.param_groups[0]["lr"] == pytest.approx(1e-5)
+
+
+def test_explicit_warmup_steps_wins_over_ratio() -> None:
+    optimizer = _optimizer()
+    with pytest.warns(UserWarning, match="lr_warmup_steps wins"):
+        build_drafter_lr_scheduler(
+            optimizer,
+            {
+                "lr_scheduler_type": "linear",
+                "max_steps": 100,
+                "lr_warmup_steps": 20,
+                "lr_warmup_ratio": 0.5,
+                "min_lr_ratio": 0.0,
+            },
+        )
+
+    assert optimizer.param_groups[0]["lr"] == pytest.approx(1e-5 / 20)
+
+
+def test_warmup_ratio_rejects_missing_horizon() -> None:
+    with pytest.raises(ValueError, match="requires lr_decay_steps"):
+        build_drafter_lr_scheduler(
+            _optimizer(),
+            {
+                "lr_scheduler_type": "linear",
+                "lr_warmup_ratio": 0.1,
+            },
+        )

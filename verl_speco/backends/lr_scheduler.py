@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 import math
+import warnings
 from typing import Any
 
 from torch.optim import Optimizer
@@ -36,6 +37,24 @@ def _scheduler_last_epoch(optimizer: Optimizer, train_cfg: Any) -> int:
     for param_group in optimizer.param_groups:
         param_group.setdefault("initial_lr", param_group["lr"])
     return optimizer_steps - 1
+
+
+def resolve_scheduler_total_steps(train_cfg: Any) -> int:
+    """Resolve the horizon shared by cosine decay and warmup-ratio warmup.
+
+    ``max_steps`` is the standalone training-loop bound, while ``step`` is the
+    online co-training batch count per trigger. Reading only ``step`` made a
+    standalone cosine schedule finish after 10 steps instead of 1000.
+    """
+
+    for key in ("lr_decay_steps", "max_steps", "step"):
+        value = train_cfg.get(key, None)
+        if value is None:
+            continue
+        steps = int(value)
+        if steps > 0:
+            return steps
+    return 0
 
 
 class ClampedGlobalCosineLR(LRScheduler):
@@ -71,7 +90,7 @@ class ClampedGlobalCosineLR(LRScheduler):
     def _lr_ratio(self, step: int) -> float:
         step = max(int(step), 0)
         if self.warmup_steps > 0 and step < self.warmup_steps:
-            return float(step) / float(self.warmup_steps)
+            return float(step + 1) / float(self.warmup_steps)
 
         decay_span = self.decay_steps - self.warmup_steps
         progress = min(max(step - self.warmup_steps, 0) / decay_span, 1.0)
@@ -116,7 +135,7 @@ class LinearWarmupDecayLR(LRScheduler):
     def _lr_ratio(self, step: int) -> float:
         step = max(int(step), 0)
         if self.warmup_steps > 0 and step < self.warmup_steps:
-            return float(step) / float(self.warmup_steps)
+            return float(step + 1) / float(self.warmup_steps)
 
         decay_span = self.decay_steps - self.warmup_steps
         progress = min(max(step - self.warmup_steps, 0) / decay_span, 1.0)
@@ -135,13 +154,34 @@ def build_drafter_lr_scheduler(optimizer: Optimizer, train_cfg: Any) -> LRSchedu
     configured_scheduler_type = train_cfg.get("lr_scheduler_type", None)
     scheduler_type = legacy_style or configured_scheduler_type or "constant"
     scheduler_type = str(scheduler_type).strip().lower()
+    total_steps = resolve_scheduler_total_steps(train_cfg)
     default_warmup_steps = 0 if configured_scheduler_type is not None else 1000
+    explicit_warmup_steps = (
+        "lr_warmup_steps" in train_cfg
+        and train_cfg.get("lr_warmup_steps", None) is not None
+    )
     configured_warmup_steps = train_cfg.get("lr_warmup_steps", default_warmup_steps)
     warmup_steps = int(
         default_warmup_steps
         if configured_warmup_steps is None
         else configured_warmup_steps
     )
+    warmup_ratio = train_cfg.get("lr_warmup_ratio", None)
+    if warmup_ratio is not None:
+        warmup_ratio = float(warmup_ratio)
+        if not math.isfinite(warmup_ratio) or not 0.0 <= warmup_ratio <= 1.0:
+            raise ValueError(f"lr_warmup_ratio must be in [0, 1], got {warmup_ratio!r}")
+        if explicit_warmup_steps:
+            warnings.warn(
+                "Both lr_warmup_steps and lr_warmup_ratio are set; lr_warmup_steps wins"
+            )
+        else:
+            if warmup_ratio > 0 and total_steps <= 0:
+                raise ValueError(
+                    "lr_warmup_ratio requires lr_decay_steps, max_steps or step "
+                    "to resolve the training horizon"
+                )
+            warmup_steps = int(total_steps * warmup_ratio)
     last_epoch = _scheduler_last_epoch(optimizer, train_cfg)
 
     if scheduler_type == "constant":
@@ -156,23 +196,25 @@ def build_drafter_lr_scheduler(optimizer: Optimizer, train_cfg: Any) -> LRSchedu
         return get_cosine_schedule_with_warmup(
             optimizer=optimizer,
             num_warmup_steps=warmup_steps,
-            num_training_steps=int(train_cfg.get("step", 0) or 0),
+            num_training_steps=total_steps,
             min_lr_ratio=float(min_lr_ratio or 0.0),
             num_cycles=float(0.5 if num_cycles is None else num_cycles),
             last_epoch=last_epoch,
         )
     if scheduler_type in {"linear", "linear_decay"}:
-        decay_steps = train_cfg.get("lr_decay_steps", train_cfg.get("step", 0))
+        decay_steps = total_steps or int(train_cfg.get("lr_decay_steps", 0) or 0)
         min_lr_ratio = train_cfg.get("min_lr_ratio", 0.0)
         return LinearWarmupDecayLR(
             optimizer,
-            decay_steps=int(decay_steps or 0),
+            decay_steps=decay_steps,
             min_lr_ratio=float(0.0 if min_lr_ratio is None else min_lr_ratio),
             warmup_steps=warmup_steps,
             last_epoch=last_epoch,
         )
     if scheduler_type in {"global_cosine", "clamped_global_cosine"}:
-        decay_steps = train_cfg.get("lr_decay_steps", 100)
+        decay_steps = train_cfg.get("lr_decay_steps", None)
+        if decay_steps is None:
+            decay_steps = total_steps or 100
         min_lr_ratio = train_cfg.get("min_lr_ratio", 0.1)
         return ClampedGlobalCosineLR(
             optimizer,
