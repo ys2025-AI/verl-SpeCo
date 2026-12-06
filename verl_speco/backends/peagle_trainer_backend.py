@@ -266,9 +266,12 @@ class PEagleTrainerBackend(Eagle3TrainerBackend):
         )
         if config_path and os.path.exists(config_path):
             config = PeagleConfig.from_pretrained(spec_model_path)
+            training_cfg = self._training_cfg()
             config.attention_backend = normalize_peagle_attention_backend(
-                self._training_cfg().get("peagle_attention_backend", "auto")
+                training_cfg.get("peagle_attention_backend", "auto")
             )
+            if "peagle_norm_output" in training_cfg:
+                config.norm_output = bool(training_cfg.get("peagle_norm_output"))
             return config
 
         training_cfg = self._training_cfg()
@@ -311,6 +314,7 @@ class PEagleTrainerBackend(Eagle3TrainerBackend):
             mask_token_id=training_cfg.get("peagle_mask_token_id", None),
             fc_norm=bool(training_cfg.get("peagle_fc_norm", False)),
             attention_backend=str(training_cfg.get("peagle_attention_backend", "auto")),
+            norm_output=bool(training_cfg.get("peagle_norm_output", False)),
             parallel_drafting=True,
             **cfg_dict,
         )

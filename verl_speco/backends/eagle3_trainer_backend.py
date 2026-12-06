@@ -797,6 +797,12 @@ class Eagle3TrainerBackend:
         ttt_length = int(training_cfg.get("ttt_length", 1))
         validate_eagle3_attention_backend_ttt(requested_attention_backend, ttt_length)
         drafter_config.attention_backend = requested_attention_backend
+        for cfg_key, attr_name in (
+            ("eagle3_norm_before_fc", "norm_before_fc"),
+            ("eagle3_norm_output", "norm_output"),
+        ):
+            if cfg_key in training_cfg:
+                setattr(drafter_config, attr_name, bool(training_cfg.get(cfg_key)))
 
         self.vocab_size = drafter_config.vocab_size
 

@@ -379,6 +379,20 @@ def test_peagle_target_config_attention_backend_is_overridden() -> None:
     assert draft_config.parallel_drafting is True
 
 
+def test_peagle_norm_output_skips_double_normalization() -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    from verl_speco.models.peagle import LlamaForCausalLMPeagle
+
+    config = _tiny_peagle_config()
+    config.norm_output = True
+    model = LlamaForCausalLMPeagle(config)
+    raw = torch.randn(1, 2, config.hidden_size)
+
+    assert model.norm_output is True
+    torch.testing.assert_close(model.compute_logits(raw), model.lm_head(raw))
+
+
 def test_peagle_model_modules() -> None:
     pytest.importorskip("torch")
     pytest.importorskip("transformers")
