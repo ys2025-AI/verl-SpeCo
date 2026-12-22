@@ -723,6 +723,10 @@ class Eagle3TrainerBackend:
     # target and freezes it.
     trains_draft_lm_head = True
     trains_draft_embeddings = False
+    # EAGLE3 computes loss on full local sequences and its attention layers do
+    # not implement the all-to-all/padded SP path yet. base_trainer honours this
+    # flag and forces ulysses_sequence_parallel_size = 1.
+    supports_ulysses_sp = False
 
     def __init__(self, config, target_model_config):
         self.config = config
@@ -1108,6 +1112,10 @@ class Eagle3TrainerBackend:
         """
         Compute Eagle3 multi-step prediction losses
         """
+        if getattr(self, "use_ulysses_sp", False):
+            raise NotImplementedError(
+                "EAGLE-3 drafter training does not support Ulysses sequence parallel yet"
+            )
         input_ids = batch["input_ids"]
         hidden_states = batch["hidden_states"]
         last_hidden_states = batch.get("last_hidden_states", None)
