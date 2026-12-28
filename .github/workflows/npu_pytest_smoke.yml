@@ -1,0 +1,88 @@
+name: npu_pytest_smoke
+
+run-name: NPU pytest smoke (${{ github.ref_name }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      pytest_targets:
+        description: Space-separated pytest targets; defaults to the dependency-light smoke set
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npu-pytest-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest-smoke:
+    name: NPU pytest smoke
+    runs-on: [linux-aarch64-a2b3-8]
+    container:
+      image: swr.cn-north-4.myhuaweicloud.com/mindspeed/verl0.8.0_vllm_910b_speco:v1
+      options: --shm-size 16g
+    timeout-minutes: 30
+    environment: speco-npu-ci
+    env:
+      HF_ENDPOINT: "https://hf-mirror.com"
+      HF_HUB_ENABLE_HF_TRANSFER: "0"
+      PYTHONPATH: /usr/local/Ascend/ascend-toolkit/latest/python/site-packages:/usr/local/Ascend/cann-9.0.0/python/site-packages:${{ github.workspace }}
+    steps:
+      - name: Check out verl-SpeCo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          clean: true
+
+      - name: Check out supported verl release
+        uses: actions/checkout@v4
+        with:
+          repository: verl-project/verl
+          ref: release/v0.8.0
+          path: upstream-verl
+          clean: true
+
+      - name: Install supported verl and current verl-SpeCo checkouts
+        run: |
+          python -m pip install --no-deps -e upstream-verl
+          python -m pip install --no-deps -e .
+          python ci/verify_checkouts.py --expected-ref release/v0.8.0
+
+      - name: Verify NPU runtime
+        run: |
+          npu-smi info
+          python - <<'PY'
+          import torch
+          import torch_npu
+          assert torch.npu.is_available()
+          print("torch.npu.device_count =", torch.npu.device_count())
+          PY
+
+      - name: Run NPU pytest smoke
+        env:
+          SPECO_DEFAULT_NPU_PYTEST_TARGETS: >-
+            tests/unit/test_device_utils.py
+            tests/unit/test_dspine_objective.py
+            tests/unit/test_dspine_per_sequence_loss.py
+          SPECO_NPU_PYTEST_TARGETS: ${{ inputs.pytest_targets || env.SPECO_DEFAULT_NPU_PYTEST_TARGETS }}
+          SPECO_NPU_PYTEST_LOG: ${{ runner.temp }}/npu-pytest-smoke.log
+        run: |
+          set -euo pipefail
+          read -r -a targets <<< "${SPECO_NPU_PYTEST_TARGETS}"
+          if [[ ${#targets[@]} -eq 0 ]]; then
+            echo "pytest_targets must name at least one test path" >&2
+            exit 2
+          fi
+          python -m pytest -q -ra "${targets[@]}" | tee "${SPECO_NPU_PYTEST_LOG}"
+
+      - name: Upload pytest log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: npu_pytest_smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/npu-pytest-smoke.log
+          if-no-files-found: warn
+          retention-days: 7

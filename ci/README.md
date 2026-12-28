@@ -1,10 +1,11 @@
 # CI layers
 
-The repository uses six CI workflow layers:
+The repository uses seven CI workflow layers:
 
 - `cpu_unit_tests.yml`: required PR checks without installing this repository or using accelerator runtimes.
 - `gpu_drafter_training_smoke.yml`: manual-only standalone drafter training smoke tests on GPU.
 - `npu_dspark_standalone_training.yml`: manual pretrained DSpark standalone training and checkpoint verification on NPU.
+- `npu_pytest_smoke.yml`: manual NPU pytest smoke job that checks the NPU runtime and runs a small dependency-light pytest set on the eight-device 910B3 runner.
 - `npu_vllm_unit_tests.yml`: PR, push, and manual NPU EAGLE3, DFlash and DSpark examples.
 - `examples_e2e_manual.yml`: unified GPU/NPU manual entry for all 21 example scripts, automatically routed to its runner.
 - `pr_e2e_comments.yml`: PR comment requests and maintainer approval for the unified manual entry.
@@ -12,7 +13,7 @@ The repository uses six CI workflow layers:
 The hardware workflows require self-hosted runner labels:
 
 - GPU: `self-hosted`, `linux`, `x64`, `gpu`
-- NPU vLLM and manual NPU end-to-end examples: `linux-aarch64-a2b3-8` (8 Ascend 910B3 devices)
+- NPU vLLM, NPU pytest smoke, and manual NPU end-to-end examples: `linux-aarch64-a2b3-8` (8 Ascend 910B3 devices)
 
 The NPU vLLM workflow targets an 8-card NPU runner by default and sets
 `SPECO_ACCELERATOR_COUNT=8` unless the GitHub environment variable or manual
@@ -38,6 +39,12 @@ exit-code JSON even on failure. `pipefail` preserves example failure through
 `tee`. These timings cover the example and its result check; container startup
 is outside this measurement. Existing per-step metrics provide training and
 publication timings. Initialization substages are not separately instrumented.
+
+The NPU pytest smoke workflow is manual-only. It reuses the NPU vLLM runtime
+image, installs the checked-out `verl` release and current repository, verifies
+that `torch.npu` is available, and runs a small pytest set that does not need
+model files or datasets. Override the test paths with the `pytest_targets`
+workflow input. The job uploads its pytest log as a build artifact.
 
 NPU SGLang remains manual-only through `examples_e2e_manual.yml`; select a
 compatible runtime image and verify the model cache. No NPU runs are scheduled.

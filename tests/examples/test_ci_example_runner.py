@@ -162,6 +162,7 @@ def test_ci_layers_match_required_shape() -> None:
     expected = rollout_workflows | {
         "cpu_unit_tests.yml",
         "gpu_drafter_training_smoke.yml",
+        "npu_pytest_smoke.yml",
         "examples_e2e_manual.yml",
         "pr_e2e_comments.yml",
     }
@@ -171,6 +172,7 @@ def test_ci_layers_match_required_shape() -> None:
 
     manual_hardware_workflows = {
         "gpu_drafter_training_smoke.yml",
+        "npu_pytest_smoke.yml",
         "examples_e2e_manual.yml",
     }
     for workflow_name in manual_hardware_workflows:
@@ -352,6 +354,35 @@ def test_gpu_and_npu_workflows_run_examples_on_self_hosted_runners() -> None:
         if accelerator == "npu":
             assert "linux-aarch64-a2b3-8" in source
             assert "linux-aarch64-a2-4" not in source
+
+
+def test_npu_pytest_smoke_workflow_runs_lightweight_pytest_on_npu_runner() -> None:
+    workflow_name = "npu_pytest_smoke.yml"
+    source = _workflow_source(workflow_name)
+    workflow = _workflow(workflow_name)
+    job = workflow["jobs"]["pytest-smoke"]
+
+    assert set(workflow["on"]) == {"workflow_dispatch"}
+    assert set(job["runs-on"]) == {"linux-aarch64-a2b3-8"}
+    assert job["container"]["image"] == (
+        "swr.cn-north-4.myhuaweicloud.com/mindspeed/verl0.8.0_vllm_910b_speco:v1"
+    )
+    assert "torch.npu.is_available()" in source
+    assert "python ci/verify_checkouts.py --expected-ref release/v0.8.0" in source
+    assert "python -m pytest -q -ra" in source
+    targets = (
+        "tests/unit/test_device_utils.py",
+        "tests/unit/test_dspine_objective.py",
+        "tests/unit/test_dspine_per_sequence_loss.py",
+    )
+    for target in targets:
+        assert target in source
+        assert (ROOT / target).is_file()
+    upload = next(
+        step for step in job["steps"]
+        if step.get("uses", "").startswith("actions/upload-artifact@")
+    )
+    assert upload["if"] == "always()"
 
 
 def test_gpu_drafter_training_smoke_covers_standalone_backends() -> None:
